@@ -87,7 +87,7 @@ export const authService = {
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, email, full_name, personnel_code, role, section, is_active')
+        .select('id, email, full_name, personnel_code, role, section_name, is_active')
         .eq('id', userId)
         .maybeSingle();
 
