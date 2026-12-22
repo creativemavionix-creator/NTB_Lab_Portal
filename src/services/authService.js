@@ -1,20 +1,15 @@
+
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 /**
- * Authentication & User Management Service for Supabase
+ * NTB Lab Portal Authentication Service
+ * Supabase is the source of truth for employee authentication and profiles.
  */
+
 export const authService = {
-  /**
-   * Sign up a new user with Email, Password and Role metadata
-   */
   async signUp(email, password, fullName = '', role = 'Technical Manager', section = 'Mechanical') {
     if (!isSupabaseConfigured) {
-      console.warn('[AuthService] Supabase not configured. Using local demo sign-up.');
-      return {
-        user: { id: `local_${Date.now()}`, email },
-        profile: { id: `local_${Date.now()}`, email, full_name: fullName, role, section },
-        error: null
-      };
+      return { user: null, profile: null, error: 'Supabase is not configured.' };
     }
 
     try {
@@ -22,100 +17,92 @@ export const authService = {
         email,
         password,
         options: {
-          data: {
-            full_name: fullName,
-            role,
-            section
-          }
+          data: { full_name: fullName, role, section }
         }
       });
 
       if (error) throw error;
+
       return { user: data.user, session: data.session, error: null };
     } catch (error) {
-      console.error('[AuthService] Sign-Up Error:', error.message);
+      console.error('[AuthService] Sign-up error:', error);
       return { user: null, session: null, error: error.message };
     }
   },
 
-  /**
-   * Sign in existing user with Email & Password
-   */
   async signIn(email, password) {
     if (!isSupabaseConfigured) {
-      console.warn('[AuthService] Supabase not configured. Using local demo sign-in.');
-      return {
-        user: { id: `demo_${Date.now()}`, email },
-        session: { access_token: 'demo_token' },
-        error: null
-      };
+      return { user: null, session: null, error: 'Supabase is not configured.' };
     }
 
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
-        email,
+        email: email.trim().toLowerCase(),
         password
       });
 
       if (error) throw error;
+
       return { user: data.user, session: data.session, error: null };
     } catch (error) {
-      console.error('[AuthService] Sign-In Error:', error.message);
+      console.error('[AuthService] Sign-in error:', error);
       return { user: null, session: null, error: error.message };
     }
   },
 
   /**
-   * Social OAuth Sign-In (Google / GitHub)
+   * Resolve an Employee ID to its official email.
+   * The profiles table must allow the necessary lookup under RLS.
    */
-  async signInWithOAuth(provider = 'google') {
+  async getEmailByEmployeeId(personnelCode) {
     if (!isSupabaseConfigured) {
-      return { error: 'Supabase credentials not configured' };
+      return { email: null, error: 'Supabase is not configured.' };
     }
 
     try {
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider,
-        options: {
-          redirectTo: window.location.origin
-        }
-      });
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('email')
+        .eq('personnel_code', personnelCode.trim().toUpperCase())
+        .eq('is_active', true)
+        .maybeSingle();
 
       if (error) throw error;
-      return { data, error: null };
+
+      return { email: data?.email || null, error: null };
     } catch (error) {
-      console.error(`[AuthService] OAuth Sign-In (${provider}) Error:`, error.message);
-      return { data: null, error: error.message };
+      console.error('[AuthService] Employee lookup error:', error);
+      return { email: null, error: error.message };
     }
   },
 
   /**
-   * Password Reset Request
+   * Fetch the authenticated employee's profile.
    */
-  async resetPassword(email) {
-    if (!isSupabaseConfigured) {
-      return { error: 'Supabase credentials not configured' };
+  async getProfile(userId) {
+    if (!isSupabaseConfigured || !userId) {
+      return { profile: null, error: 'Invalid Supabase configuration or user ID.' };
     }
 
     try {
-      const { data, error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/reset-password`
-      });
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id, email, full_name, personnel_code, role, section, is_active')
+        .eq('id', userId)
+        .maybeSingle();
 
       if (error) throw error;
-      return { data, error: null };
+
+      return { profile: data || null, error: null };
     } catch (error) {
-      console.error('[AuthService] Password Reset Error:', error.message);
-      return { data: null, error: error.message };
+      console.error('[AuthService] Profile retrieval error:', error);
+      return { profile: null, error: error.message };
     }
   },
 
-  /**
-   * Sign Out Current User
-   */
   async signOut() {
     if (!isSupabaseConfigured) {
-      return { error: null };
+      return { error: 'Supabase is not configured.' };
     }
 
     try {
@@ -123,59 +110,72 @@ export const authService = {
       if (error) throw error;
       return { error: null };
     } catch (error) {
-      console.error('[AuthService] Sign-Out Error:', error.message);
+      console.error('[AuthService] Sign-out error:', error);
       return { error: error.message };
     }
   },
 
-  /**
-   * Get Active Session & User
-   */
   async getSession() {
-    if (!isSupabaseConfigured) return { session: null, user: null };
+    if (!isSupabaseConfigured) {
+      return { session: null, user: null };
+    }
 
     try {
-      const { data: { session }, error } = await supabase.auth.getSession();
+      const { data, error } = await supabase.auth.getSession();
       if (error) throw error;
+
+      const session = data.session;
       return { session, user: session?.user || null };
     } catch (error) {
-      console.error('[AuthService] GetSession Error:', error.message);
+      console.error('[AuthService] Session error:', error);
       return { session: null, user: null };
     }
   },
 
-  /**
-   * Fetch User Profile from 'profiles' table
-   */
-  async getProfile(userId) {
-    if (!isSupabaseConfigured || !userId) return null;
+  async signInWithOAuth(provider = 'google') {
+    if (!isSupabaseConfigured) {
+      return { data: null, error: 'Supabase is not configured.' };
+    }
 
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: { redirectTo: window.location.origin }
+      });
 
-      if (error && error.code !== 'PGRST116') throw error;
-      return data;
+      if (error) throw error;
+      return { data, error: null };
     } catch (error) {
-      console.error('[AuthService] GetProfile Error:', error.message);
-      return null;
+      return { data: null, error: error.message };
     }
   },
 
-  /**
-   * Listen to Auth State Changes
-   */
+  async resetPassword(email) {
+    if (!isSupabaseConfigured) {
+      return { data: null, error: 'Supabase is not configured.' };
+    }
+
+    try {
+      const { data, error } = await supabase.auth.resetPasswordForEmail(
+        email.trim().toLowerCase(),
+        { redirectTo: `${window.location.origin}/reset-password` }
+      );
+
+      if (error) throw error;
+      return { data, error: null };
+    } catch (error) {
+      return { data: null, error: error.message };
+    }
+  },
+
   onAuthStateChange(callback) {
     if (!isSupabaseConfigured) {
       return { unsubscribe: () => {} };
     }
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      callback(event, session);
-    });
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange(callback);
 
     return subscription;
   }
